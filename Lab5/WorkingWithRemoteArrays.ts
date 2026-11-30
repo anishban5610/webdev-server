@@ -10,7 +10,10 @@ export default function WorkingWithRemoteArrays(app) {
   const nextTodoId = () => Math.max(Date.now(), (todos[todos.length - 1]?.id ?? 0) + 1);
 
   const getTodos = (req, res) => {
-    res.json(todos);
+    const results = req.query.completed === "true"
+      ? todos.filter((todo) => todo.completed === true)
+      : todos;
+    res.json(results);
   };
   const getTodoById = (req, res) => {
     const { id } = req.params;
