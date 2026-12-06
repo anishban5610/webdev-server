@@ -1,10 +1,12 @@
 ﻿import { Router, type Express, type Request, type Response, type NextFunction } from "express";
 import UsersDao from "./dao";
+import seedUsers from "../Database/users.json";
 
 import model from "./model";
 import { userRoles } from "./schema";
 
 type User = InstanceType<typeof model>;
+const sampleEmails = new Map(seedUsers.map(({ _id, email }) => [_id, email]));
 
 type UserUpdates = Partial<{
   username: string;
@@ -28,8 +30,12 @@ function publicUser(document: User) {
 }
 
 function directoryUser(user: User) {
-  const { _id, username, firstName, lastName, role } = user;
-  return { _id, username, firstName, lastName, role };
+  const { _id, username, firstName, lastName, role, email } = user;
+  return {
+    _id, username, firstName, lastName, role,
+    email: email === sampleEmails.get(_id) ? email : undefined,
+    demoEditable: user.demoAccount && role === "USER",
+  };
 }
 
 function startSession(req: Request, res: Response, next: NextFunction, user: User, status = 200) {
