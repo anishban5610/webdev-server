@@ -1,41 +1,34 @@
-import { v4 as uuidv4 } from "uuid";
-import type database from "../Database";
+﻿import { randomUUID } from "node:crypto";
+import type { InferSchemaType } from "mongoose";
+import model from "./model";
+import type schema from "./schema";
+import enrollments from "../Enrollments/model";
+import modules from "../Modules/model";
+import assignments from "../Assignments/model";
 
-type Course = (typeof database.courses)[number];
-type CourseFields = Omit<Course, "_id">;
+type CourseFields = Omit<InferSchemaType<typeof schema>, "_id">;
 
-export default function CoursesDao(db: typeof database) {
-  const findAllCourses = () => db.courses;
-  const findCoursesForEnrolledUser = (userId: string) =>
-    db.courses.filter((course) => db.enrollments.some(
-      (enrollment) => enrollment.user === userId && enrollment.course === course._id
-    ));
-
-  const createCourse = (fields: Partial<CourseFields> & Pick<Course, "name">) => {
-    const course: Course = {
-      term: "", number: "", startDate: "", endDate: "", department: "", credits: 0,
-      description: "", image: "/images/reactjs.jpg",
-      ...fields,
-      _id: uuidv4(),
-    };
-    db.courses.push(course);
-    return course;
+export default function CoursesDao() {
+  const findAllCourses = () => model.find();
+  const courseExists = (id: string) => model.exists({ _id: id });
+  const createCourse = (fields: Partial<CourseFields> & Pick<CourseFields, "name">) =>
+    model.create({ ...fields, _id: randomUUID() });
+  const updateCourse = (id: string, fields: Partial<CourseFields>) => {
+    const { _id, ...updates } = fields as Partial<InferSchemaType<typeof schema>>;
+    return model.findByIdAndUpdate(id, { $set: updates }, {
+      returnDocument: "after",
+      runValidators: true,
+    });
+  };
+  const deleteCourse = async (id: string) => {
+    const result = await model.deleteOne({ _id: id });
+    await Promise.all([
+      enrollments.deleteMany({ course: id }),
+      modules.deleteMany({ course: id }),
+      assignments.deleteMany({ course: id }),
+    ]);
+    return result.deletedCount > 0;
   };
 
-  const deleteCourse = (id: string) => {
-    const count = db.courses.length;
-    db.courses = db.courses.filter((course) => course._id !== id);
-    db.enrollments = db.enrollments.filter((enrollment) => enrollment.course !== id);
-    return db.courses.length !== count;
-  };
-
-  const updateCourse = (id: string, updates: Partial<CourseFields>) => {
-    const index = db.courses.findIndex((course) => course._id === id);
-    if (index === -1) return;
-    const course = { ...db.courses[index], ...updates, _id: id };
-    db.courses[index] = course;
-    return course;
-  };
-
-  return { findAllCourses, findCoursesForEnrolledUser, createCourse, deleteCourse, updateCourse };
+  return { findAllCourses, courseExists, createCourse, deleteCourse, updateCourse };
 }

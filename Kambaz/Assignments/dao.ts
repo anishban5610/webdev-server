@@ -1,29 +1,23 @@
-import { v4 as uuidv4 } from "uuid";
-import type database from "../Database";
+﻿import { randomUUID } from "node:crypto";
+import type { InferSchemaType } from "mongoose";
+import model from "./model";
+import type schema from "./schema";
 
-type Assignment = (typeof database.assignments)[number];
+type AssignmentFields = Omit<InferSchemaType<typeof schema>, "_id" | "course">;
 
-export default function AssignmentsDao(db: typeof database) {
-  const findAssignmentsForCourse = (courseId: string) =>
-    db.assignments.filter((assignment) => assignment.course === courseId);
-  const createAssignment = (courseId: string, fields: Omit<Assignment, "_id" | "course">) => {
-    const assignment = { ...fields, _id: uuidv4(), course: courseId };
-    db.assignments.push(assignment);
-    return assignment;
+export default function AssignmentsDao() {
+  const findAssignmentsForCourse = (courseId: string) => model.find({ course: courseId });
+  const createAssignment = (courseId: string, fields: Partial<AssignmentFields> & Pick<AssignmentFields, "title">) =>
+    model.create({ ...fields, _id: randomUUID(), course: courseId });
+  const updateAssignment = (id: string, fields: Partial<AssignmentFields>) => {
+    const { _id, course, ...updates } = fields as Partial<InferSchemaType<typeof schema>>;
+    return model.findByIdAndUpdate(id, { $set: updates }, {
+      returnDocument: "after",
+      runValidators: true,
+    });
   };
-  const updateAssignment = (id: string, fields: Partial<Assignment>) => {
-    const index = db.assignments.findIndex((assignment) => assignment._id === id);
-    if (index === -1) return;
-    const existing = db.assignments[index];
-    const assignment = { ...existing, ...fields, _id: id, course: existing.course };
-    db.assignments[index] = assignment;
-    return assignment;
-  };
-  const deleteAssignment = (id: string) => {
-    const index = db.assignments.findIndex((assignment) => assignment._id === id);
-    if (index === -1) return false;
-    db.assignments.splice(index, 1);
-    return true;
-  };
+  const deleteAssignment = async (id: string) =>
+    (await model.deleteOne({ _id: id })).deletedCount > 0;
+
   return { findAssignmentsForCourse, createAssignment, updateAssignment, deleteAssignment };
 }

@@ -1,33 +1,23 @@
-import { v4 as uuidv4 } from "uuid";
-import type database from "../Database";
+﻿import { randomUUID } from "node:crypto";
+import type { InferSchemaType } from "mongoose";
+import model from "./model";
+import type schema from "./schema";
 
-type Module = (typeof database.modules)[number];
-type ModuleFields = Omit<Module, "_id" | "course">;
+type ModuleFields = Omit<InferSchemaType<typeof schema>, "_id" | "course">;
 
-export default function ModulesDao(db: typeof database) {
-  const findModulesForCourse = (courseId: string) =>
-    db.modules.filter((module) => module.course === courseId);
-
-  const createModule = (courseId: string, fields: Partial<ModuleFields> & Pick<Module, "name">) => {
-    const module = { description: "", lessons: [], ...fields, _id: uuidv4(), course: courseId };
-    db.modules.push(module);
-    return module;
+export default function ModulesDao() {
+  const findModulesForCourse = (courseId: string) => model.find({ course: courseId });
+  const createModule = (courseId: string, fields: Partial<ModuleFields> & Pick<ModuleFields, "name">) =>
+    model.create({ ...fields, _id: randomUUID(), course: courseId });
+  const updateModule = (id: string, fields: Partial<ModuleFields>) => {
+    const { _id, course, ...updates } = fields as Partial<InferSchemaType<typeof schema>>;
+    return model.findByIdAndUpdate(id, { $set: updates }, {
+      returnDocument: "after",
+      runValidators: true,
+    });
   };
+  const deleteModule = async (id: string) =>
+    (await model.deleteOne({ _id: id })).deletedCount > 0;
 
-  const deleteModule = (moduleId: string) => {
-    const count = db.modules.length;
-    db.modules = db.modules.filter((module) => module._id !== moduleId);
-    return db.modules.length !== count;
-  };
-
-  const updateModule = (moduleId: string, fields: Partial<ModuleFields>) => {
-    const index = db.modules.findIndex((module) => module._id === moduleId);
-    if (index === -1) return;
-    const current = db.modules[index];
-    const module = { ...current, ...fields, _id: current._id, course: current.course };
-    db.modules[index] = module;
-    return module;
-  };
-
-  return { findModulesForCourse, createModule, deleteModule, updateModule };
+  return { findModulesForCourse, createModule, updateModule, deleteModule };
 }

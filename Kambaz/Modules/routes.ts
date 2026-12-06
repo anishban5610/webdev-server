@@ -1,28 +1,30 @@
 import type { Express } from "express";
+import CoursesDao from "../Courses/dao";
 import ModulesDao from "./dao";
 
-export default function ModuleRoutes(app: Express, db: Parameters<typeof ModulesDao>[0]) {
-  const dao = ModulesDao(db);
+export default function ModuleRoutes(app: Express) {
+  const dao = ModulesDao();
+  const { courseExists } = CoursesDao();
 
-  app.get("/api/courses/:courseId/modules", (req, res) => {
-    res.json(dao.findModulesForCourse(req.params.courseId));
+  app.get("/api/courses/:courseId/modules", async (req, res) => {
+    res.json(await dao.findModulesForCourse(req.params.courseId));
   });
 
-  app.post("/api/courses/:courseId/modules", (req, res) => {
+  app.post("/api/courses/:courseId/modules", async (req, res) => {
     const { courseId } = req.params;
-    if (!db.courses.some((course) => course._id === courseId)) return res.sendStatus(404);
+    if (!(await courseExists(courseId))) return res.sendStatus(404);
     const { name, description = "", lessons = [] } = req.body ?? {};
     if (typeof name !== "string" || !name.trim()) {
       return res.status(400).json({ message: "Module name is required" });
     }
-    res.status(201).json(dao.createModule(courseId, { name: name.trim(), description, lessons }));
+    res.status(201).json(await dao.createModule(courseId, { name: name.trim(), description, lessons }));
   });
 
-  app.delete("/api/modules/:moduleId", (req, res) => {
-    res.sendStatus(dao.deleteModule(req.params.moduleId) ? 200 : 404);
+  app.delete("/api/modules/:moduleId", async (req, res) => {
+    res.sendStatus(await dao.deleteModule(req.params.moduleId) ? 200 : 404);
   });
 
-  app.put("/api/modules/:moduleId", (req, res) => {
+  app.put("/api/modules/:moduleId", async (req, res) => {
     if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
       return res.status(400).json({ message: "Expected a module object" });
     }
@@ -30,7 +32,7 @@ export default function ModuleRoutes(app: Express, db: Parameters<typeof Modules
     if (name !== undefined && (typeof name !== "string" || !name.trim())) {
       return res.status(400).json({ message: "Module name is required" });
     }
-    const module = dao.updateModule(req.params.moduleId, {
+    const module = await dao.updateModule(req.params.moduleId, {
       ...(name === undefined ? {} : { name: name.trim() }),
       ...(description === undefined ? {} : { description }),
       ...(lessons === undefined ? {} : { lessons }),

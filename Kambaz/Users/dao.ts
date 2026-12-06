@@ -1,28 +1,32 @@
-import { v4 as uuidv4 } from "uuid";
-import type database from "../Database";
+import { randomUUID } from "node:crypto";
+import type { InferSchemaType } from "mongoose";
+import model from "./model";
+import type schema from "./schema";
+import enrollments from "../Enrollments/model";
 
-export type User = (typeof database.users)[number] & { dob?: string };
-export type UserUpdates = Partial<Pick<User, "username" | "password" | "firstName" | "lastName" | "email" | "dob">>;
+type User = InferSchemaType<typeof schema>;
+type NewUser = Partial<Omit<User, "_id">> & Pick<User, "username" | "password">;
 
-export default function UsersDao(db: typeof database) {
-  const findUserById = (id: string): User | undefined => db.users.find((user) => user._id === id);
-  const findUserByUsername = (username: string) =>
-    db.users.find((user) => user.username === username);
-  const findUserByCredentials = (username: string, password: string) =>
-    db.users.find((user) => user.username === username && user.password === password);
-
-  const createUser = ({ username, password }: Pick<User, "username" | "password">): User => {
-    const user = {
-      _id: uuidv4(), username, password, firstName: "", lastName: "",
-      email: "", role: "STUDENT", loginId: "", section: "", lastActivity: "", totalActivity: "",
-    };
-    db.users.push(user);
+export default function UsersDao() {
+  const findAllUsers = ({ role, name }: { role?: User["role"]; name?: string } = {}) => {
+    const text = name?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = text ? new RegExp(text, "i") : undefined;
+    return model.find({
+      ...(role ? { role } : {}),
+      ...(pattern ? { $or: [{ firstName: pattern }, { lastName: pattern }] } : {}),
+    });
+  };
+  const findUserById = (id: string) => model.findById(id);
+  const findUserByUsername = (username: string) => model.findOne({ username });
+  const findUserByCredentials = (username: string, password: string) => model.findOne({ username, password });
+  const updateUser = (id: string, fields: Partial<Omit<User, "_id">>) =>
+    model.findByIdAndUpdate(id, { $set: fields }, { returnDocument: "after", runValidators: true });
+  const deleteUser = async (id: string) => {
+    const user = await model.findByIdAndDelete(id);
+    await enrollments.deleteMany({ user: id });
     return user;
   };
+  const createUser = (fields: NewUser) => model.create({ ...fields, _id: randomUUID() });
 
-  const updateUser = (id: string, updates: UserUpdates) => {
-    db.users = db.users.map((user) => user._id === id ? { ...user, ...updates } : user);
-  };
-
-  return { findUserById, findUserByUsername, findUserByCredentials, createUser, updateUser };
+  return { createUser, findAllUsers, findUserById, findUserByUsername, findUserByCredentials, updateUser, deleteUser };
 }

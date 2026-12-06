@@ -1,7 +1,20 @@
-﻿import { randomUUID } from "node:crypto";
-import { Router, type Express, type Request, type Response, type NextFunction } from "express";
-import session from "express-session";
-import UsersDao, { type User, type UserUpdates } from "./dao";
+﻿import { Router, type Express, type Request, type Response, type NextFunction } from "express";
+import UsersDao from "./dao";
+
+import model from "./model";
+import { userRoles } from "./schema";
+
+type User = InstanceType<typeof model>;
+
+type UserUpdates = Partial<{
+  username: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  dob: string;
+  role: User["role"];
+}>;
 
 declare module "express-session" {
   interface SessionData {
@@ -9,7 +22,8 @@ declare module "express-session" {
   }
 }
 
-function publicUser({ password, ...user }: User) {
+function publicUser(document: User) {
+  const { password, ...user } = document.toObject();
   return user;
 }
 
@@ -24,39 +38,58 @@ function startSession(req: Request, res: Response, next: NextFunction, user: Use
   });
 }
 
-export default function UserRoutes(app: Express, db: Parameters<typeof UsersDao>[0]) {
-  const dao = UsersDao(db);
+export default function UserRoutes(app: Express) {
+  const dao = UsersDao();
   const production = (process.env.SERVER_ENV ?? process.env.NODE_ENV) === "production";
   const cookie = { httpOnly: true, secure: production, sameSite: production ? "none" : "lax" } as const;
   const router = Router();
-  router.use(session({
-    name: "kambaz.sid",
-    secret: process.env.SESSION_SECRET || randomUUID(),
-    resave: false,
-    saveUninitialized: false,
-    proxy: production,
-    cookie,
-  }));
+  async function isAdmin(req: Request) {
+    return Boolean(req.session.userId && (await dao.findUserById(req.session.userId))?.role === "ADMIN");
+  }
 
-  router.post("/signin", (req, res, next) => {
+  router.get("/", async (req, res) => {
+    if (!await isAdmin(req)) return res.sendStatus(403);
+    const { role, name } = req.query;
+    const selectedRole = userRoles.find((option) => option === role);
+    if (role && !selectedRole) return res.status(400).json({ message: "Invalid role" });
+    res.json(await dao.findAllUsers({
+      role: selectedRole,
+      name: typeof name === "string" ? name.trim() : undefined,
+    }));
+  });
+
+  router.post("/", async (req, res) => {
+    if (!await isAdmin(req)) return res.sendStatus(403);
+    const { username, password, firstName, lastName, email, role } = req.body ?? {};
+    if (typeof username !== "string" || !username.trim() || typeof password !== "string" || !password) {
+      return res.status(400).json({ message: "Username and password are required" });
+    }
+    const user = await dao.createUser({ username: username.trim(), password, firstName, lastName, email, role });
+    res.status(201).json(publicUser(user));
+  });
+
+  router.post("/signin", async (req, res, next) => {
     const { username, password } = req.body ?? {};
-    const user = dao.findUserByCredentials(username, password);
+    if (typeof username !== "string" || !username.trim() || typeof password !== "string" || !password) {
+      return res.status(400).json({ message: "Username and password are required" });
+    }
+    const user = await dao.findUserByCredentials(username.trim(), password);
     if (!user) {
       return res.status(401).json({ message: "Invalid username or password" });
     }
     startSession(req, res, next, user);
   });
 
-  router.post("/signup", (req, res, next) => {
+  router.post("/signup", async (req, res, next) => {
     const { username, password } = req.body ?? {};
     if (typeof username !== "string" || !username.trim() || typeof password !== "string" || !password) {
       return res.status(400).json({ message: "Username and password are required" });
     }
     const name = username.trim();
-    if (dao.findUserByUsername(name)) {
+    if (await dao.findUserByUsername(name)) {
       return res.status(400).json({ message: "Username already in use" });
     }
-    startSession(req, res, next, dao.createUser({ username: name, password }), 201);
+    startSession(req, res, next, await dao.createUser({ username: name, password }), 201);
   });
 
   router.post("/signout", (req, res, next) => {
@@ -66,16 +99,17 @@ export default function UserRoutes(app: Express, db: Parameters<typeof UsersDao>
     });
   });
 
-  router.get("/profile", (req, res) => {
-    const user = dao.findUserById(req.session.userId);
+  router.get("/profile", async (req, res) => {
+    const user = req.session.userId && await dao.findUserById(req.session.userId);
     if (!user) return res.status(401).json({ message: "Sign in to view your profile" });
     res.json(publicUser(user));
   });
 
-  router.put("/:userId", (req, res) => {
+  router.put("/:userId", async (req, res) => {
     const { userId } = req.params;
     if (!req.session.userId) return res.status(401).json({ message: "Sign in to update your profile" });
-    if (req.session.userId !== userId) {
+    const admin = await isAdmin(req);
+    if (req.session.userId !== userId && !admin) {
       return res.status(403).json({ message: "You can only update your own profile" });
     }
 
@@ -86,20 +120,42 @@ export default function UserRoutes(app: Express, db: Parameters<typeof UsersDao>
       if (typeof value !== "string") return res.status(400).json({ message: `Invalid ${field}` });
       updates[field] = value;
     }
+    if (admin && req.body?.role !== undefined) {
+      updates.role = req.body.role;
+    }
     if (updates.username !== undefined) {
       updates.username = updates.username.trim();
       if (!updates.username) return res.status(400).json({ message: "Username is required" });
-      const existing = dao.findUserByUsername(updates.username);
+      const existing = await dao.findUserByUsername(updates.username);
       if (existing && existing._id !== userId) {
         return res.status(400).json({ message: "Username already in use" });
       }
     }
     if (updates.password === "") return res.status(400).json({ message: "Password is required" });
 
-    dao.updateUser(userId, updates);
-    const user = dao.findUserById(userId);
+    const { dob, ...fields } = updates;
+    const user = await dao.updateUser(userId, {
+      ...fields,
+      ...(dob === undefined ? {} : { dob: dob ? new Date(dob) : null }),
+    });
     if (!user) return res.status(404).json({ message: "User not found" });
     res.json(publicUser(user));
+  });
+
+  router.get("/:userId", async (req, res) => {
+    const { userId } = req.params;
+    if (req.session.userId !== userId && !await isAdmin(req)) return res.sendStatus(403);
+    const user = await dao.findUserById(userId);
+    return user ? res.json(publicUser(user)) : res.sendStatus(404);
+  });
+
+  router.delete("/:userId", async (req, res) => {
+    if (!await isAdmin(req)) return res.sendStatus(403);
+    if (req.session.userId === req.params.userId) {
+      return res.status(400).json({ message: "You cannot delete your own account" });
+    }
+    const user = await dao.deleteUser(req.params.userId);
+    return res.sendStatus(user ? 204 : 404);
   });
 
   app.use("/api/users", router);
