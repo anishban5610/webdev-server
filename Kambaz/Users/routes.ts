@@ -27,6 +27,11 @@ function publicUser(document: User) {
   return user;
 }
 
+function directoryUser(user: User) {
+  const { _id, username, firstName, lastName, role } = user;
+  return { _id, username, firstName, lastName, role };
+}
+
 function startSession(req: Request, res: Response, next: NextFunction, user: User, status = 200) {
   req.session.regenerate((error) => {
     if (error) return next(error);
@@ -48,14 +53,14 @@ export default function UserRoutes(app: Express) {
   }
 
   router.get("/", async (req, res) => {
-    if (!await isAdmin(req)) return res.sendStatus(403);
     const { role, name } = req.query;
     const selectedRole = userRoles.find((option) => option === role);
     if (role && !selectedRole) return res.status(400).json({ message: "Invalid role" });
-    res.json(await dao.findAllUsers({
+    const users = await dao.findAllUsers({
       role: selectedRole,
       name: typeof name === "string" ? name.trim() : undefined,
-    }));
+    });
+    res.json(await isAdmin(req) ? users.map(publicUser) : users.map(directoryUser));
   });
 
   router.post("/", async (req, res) => {
@@ -144,18 +149,22 @@ export default function UserRoutes(app: Express) {
 
   router.get("/:userId", async (req, res) => {
     const { userId } = req.params;
-    if (req.session.userId !== userId && !await isAdmin(req)) return res.sendStatus(403);
     const user = await dao.findUserById(userId);
-    return user ? res.json(publicUser(user)) : res.sendStatus(404);
+    if (!user) return res.sendStatus(404);
+    const canReadProfile = req.session.userId === userId || await isAdmin(req);
+    res.json(canReadProfile ? publicUser(user) : directoryUser(user));
   });
 
-  router.delete("/:userId", async (req, res) => {
-    if (!await isAdmin(req)) return res.sendStatus(403);
-    if (req.session.userId === req.params.userId) {
-      return res.status(400).json({ message: "You cannot delete your own account" });
-    }
+  router.delete("/:userId", async (req, res, next) => {
+    const deletingSelf = req.session.userId === req.params.userId;
+    if (!deletingSelf && !await isAdmin(req)) return res.sendStatus(403);
     const user = await dao.deleteUser(req.params.userId);
-    return res.sendStatus(user ? 204 : 404);
+    if (!user) return res.sendStatus(404);
+    if (!deletingSelf) return res.sendStatus(204);
+    req.session.destroy((error) => {
+      if (error) return next(error);
+      res.clearCookie("kambaz.sid", cookie).sendStatus(204);
+    });
   });
 
   app.use("/api/users", router);

@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import mongoose from "mongoose";
 import * as dao from "./dao";
 
@@ -11,7 +11,12 @@ router.use((_req, res, next) => {
   next();
 });
 
-router.get("/", async (_req, res) => res.json(await dao.findAllTodos()));
+router.get("/", async (req, res) => {
+  const todos = req.query.completed === "true"
+    ? await dao.findCompletedTodos()
+    : await dao.findAllTodos();
+  res.json(todos);
+});
 router.get("/completed", async (_req, res) => res.json(await dao.findCompletedTodos()));
 
 router.get("/:id", async (req, res) => {
@@ -27,14 +32,16 @@ router.post("/", async (req, res) => {
   return res.status(201).json(await dao.createTodo(title.trim()));
 });
 
-router.patch("/:id", async (req, res) => {
+router.route("/:id").patch(updateTodo).put(updateTodo);
+
+async function updateTodo(req: Request<{ id: string }>, res: Response) {
   const completed = req.body?.completed;
   if (typeof completed !== "boolean") {
     return res.status(400).json({ message: "Completed must be a boolean." });
   }
   const todo = await dao.updateTodo(req.params.id, completed);
   return todo ? res.json(todo) : res.sendStatus(404);
-});
+}
 
 router.delete("/:id", async (req, res) => {
   const todo = await dao.deleteTodo(req.params.id);

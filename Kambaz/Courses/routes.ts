@@ -12,15 +12,13 @@ export default function CourseRoutes(app: Express) {
     res.json(await enrollmentsDao.findCoursesForUser(userId));
   };
 
-  const createCourse = async (req: Request, res: Response) => {
-    const userId = req.session.userId;
-    if (!userId) return res.sendStatus(401);
+  const createCourse = async (req: Request, res: Response, userId?: string) => {
     if (typeof req.body?.name !== "string" || !req.body.name.trim()) {
       return res.status(400).json({ message: "Course name is required" });
     }
     const course = await dao.createCourse(req.body);
     try {
-      await enrollmentsDao.enrollUserInCourse(userId, course._id);
+      if (userId) await enrollmentsDao.enrollUserInCourse(userId, course._id);
     } catch (error) {
       await dao.deleteCourse(course._id);
       throw error;
@@ -46,7 +44,12 @@ export default function CourseRoutes(app: Express) {
   });
   app.get("/api/courses", async (_req, res) => res.json(await dao.findAllCourses()));
   app.get("/api/users/:userId/courses", findCoursesForEnrolledUser);
-  app.post("/api/users/current/courses", createCourse);
+  app.post("/api/courses", (req, res) => createCourse(req, res));
+  app.post("/api/users/current/courses", (req, res) => {
+    const userId = req.session.userId;
+    if (!userId) return res.sendStatus(401);
+    return createCourse(req, res, userId);
+  });
   app.delete("/api/courses/:courseId", deleteCourse);
   app.put("/api/courses/:courseId", updateCourse);
 

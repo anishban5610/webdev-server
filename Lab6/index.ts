@@ -3,8 +3,8 @@ import mongoose from "mongoose";
 import todos from "./Todos/routes";
 
 export default function Lab6(app: Express) {
-  app.use("/api/lab6/todos", todos);
-  app.get("/api/lab6/status", (_req, res) => {
+  app.use(["/lab6/todos", "/api/lab6/todos"], todos);
+  app.get(["/lab6/status", "/api/lab6/status"], (_req, res) => {
     const { readyState, name } = mongoose.connection;
     const mongo = readyState === mongoose.ConnectionStates.connected;
     return res.json({
