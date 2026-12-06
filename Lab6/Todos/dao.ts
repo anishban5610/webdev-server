@@ -1,10 +1,13 @@
 import { v4 as uuidv4 } from "uuid";
 import model from "./model";
 
-export const findAllTodos = () => model.find();
-export const findCompletedTodos = () => model.find({ completed: true });
+type TodoFields = { title: string; completed: boolean };
+
+export const findAllTodos = (completed?: boolean) =>
+  model.find(completed === undefined ? {} : { completed });
+export const findCompletedTodos = () => findAllTodos(true);
 export const findTodoById = (id: string) => model.findById(id);
-export const createTodo = (title: string) => model.create({ _id: uuidv4(), title });
-export const updateTodo = (id: string, completed: boolean) =>
-  model.findByIdAndUpdate(id, { $set: { completed } }, { returnDocument: "after" });
+export const createTodo = (fields: TodoFields) => model.create({ _id: uuidv4(), ...fields });
+export const updateTodo = (id: string, fields: Partial<TodoFields>) =>
+  model.findByIdAndUpdate(id, { $set: fields }, { returnDocument: "after", runValidators: true });
 export const deleteTodo = (id: string) => model.findByIdAndDelete(id);

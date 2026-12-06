@@ -12,10 +12,9 @@ router.use((_req, res, next) => {
 });
 
 router.get("/", async (req, res) => {
-  const todos = req.query.completed === "true"
-    ? await dao.findCompletedTodos()
-    : await dao.findAllTodos();
-  res.json(todos);
+  const { completed } = req.query;
+  const filter = completed === "true" ? true : completed === "false" ? false : undefined;
+  res.json(await dao.findAllTodos(filter));
 });
 router.get("/completed", async (_req, res) => res.json(await dao.findCompletedTodos()));
 
@@ -25,27 +24,39 @@ router.get("/:id", async (req, res) => {
 });
 
 router.post("/", async (req, res) => {
-  const title = req.body?.title;
+  const { title, completed = false } = req.body ?? {};
   if (typeof title !== "string" || !title.trim()) {
     return res.status(400).json({ message: "Enter a todo title." });
   }
-  return res.status(201).json(await dao.createTodo(title.trim()));
+  if (typeof completed !== "boolean") {
+    return res.status(400).json({ message: "Completed must be a boolean." });
+  }
+  return res.status(201).json(await dao.createTodo({ title: title.trim(), completed }));
 });
 
 router.route("/:id").patch(updateTodo).put(updateTodo);
 
 async function updateTodo(req: Request<{ id: string }>, res: Response) {
-  const completed = req.body?.completed;
-  if (typeof completed !== "boolean") {
+  const { title, completed } = req.body ?? {};
+  if (completed !== undefined && typeof completed !== "boolean") {
     return res.status(400).json({ message: "Completed must be a boolean." });
   }
-  const todo = await dao.updateTodo(req.params.id, completed);
+  if (title !== undefined && (typeof title !== "string" || !title.trim())) {
+    return res.status(400).json({ message: "Enter a todo title." });
+  }
+  if (title === undefined && completed === undefined) {
+    return res.status(400).json({ message: "Supply a title or completion status." });
+  }
+  const todo = await dao.updateTodo(req.params.id, {
+    ...(title === undefined ? {} : { title: title.trim() }),
+    ...(completed === undefined ? {} : { completed }),
+  });
   return todo ? res.json(todo) : res.sendStatus(404);
 }
 
 router.delete("/:id", async (req, res) => {
   const todo = await dao.deleteTodo(req.params.id);
-  return res.sendStatus(todo ? 204 : 404);
+  return todo ? res.json(todo) : res.sendStatus(404);
 });
 
 export default router;
