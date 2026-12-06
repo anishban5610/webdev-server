@@ -11,6 +11,7 @@ import CourseRoutes from "./Kambaz/Courses/routes";
 import ModuleRoutes from "./Kambaz/Modules/routes";
 import AssignmentRoutes from "./Kambaz/Assignments/routes";
 import mongoose from "mongoose";
+
 const production = (process.env.SERVER_ENV ?? process.env.NODE_ENV) === "production";
 const connectionString = process.env.DATABASE_CONNECTION_STRING ||
   (production ? undefined : "mongodb://127.0.0.1:27017/kambaz");
