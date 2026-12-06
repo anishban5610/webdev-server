@@ -19,11 +19,13 @@ export default function UsersDao() {
   const findUserById = (id: string) => model.findById(id);
   const findUserByUsername = (username: string) => model.findOne({ username });
   const findUserByCredentials = (username: string, password: string) => model.findOne({ username, password });
-  const updateUser = (id: string, fields: Partial<Omit<User, "_id">>) =>
-    model.findByIdAndUpdate(id, { $set: fields }, { returnDocument: "after", runValidators: true });
-  const deleteUser = async (id: string) => {
-    const user = await model.findByIdAndDelete(id);
-    await enrollments.deleteMany({ user: id });
+  const userFilter = (id: string, demoOnly: boolean) =>
+    demoOnly ? { _id: id, demoAccount: true, role: "USER" as const } : { _id: id };
+  const updateUser = (id: string, fields: Partial<Omit<User, "_id">>, demoOnly = false) =>
+    model.findOneAndUpdate(userFilter(id, demoOnly), { $set: fields }, { returnDocument: "after", runValidators: true });
+  const deleteUser = async (id: string, demoOnly = false) => {
+    const user = await model.findOneAndDelete(userFilter(id, demoOnly));
+    if (user) await enrollments.deleteMany({ user: id });
     return user;
   };
   const createUser = (fields: NewUser) => model.create({ ...fields, _id: randomUUID() });

@@ -5,6 +5,8 @@ const userSchema = new mongoose.Schema({
   _id: String,
   username: { type: String, required: true, unique: true },
   password: { type: String, required: true, select: false },
+  // The public course exercises can manage self-registered demo records.
+  demoAccount: { type: Boolean, default: false },
   firstName: String,
   email: String,
   lastName: String,

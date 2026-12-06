@@ -23,7 +23,7 @@ declare module "express-session" {
 }
 
 function publicUser(document: User) {
-  const { password, ...user } = document.toObject();
+  const { password, demoAccount, ...user } = document.toObject();
   return user;
 }
 
@@ -64,12 +64,15 @@ export default function UserRoutes(app: Express) {
   });
 
   router.post("/", async (req, res) => {
-    if (!await isAdmin(req)) return res.sendStatus(403);
+    const admin = await isAdmin(req);
     const { username, password, firstName, lastName, email, role } = req.body ?? {};
     if (typeof username !== "string" || !username.trim() || typeof password !== "string" || !password) {
       return res.status(400).json({ message: "Username and password are required" });
     }
-    const user = await dao.createUser({ username: username.trim(), password, firstName, lastName, email, role });
+    const user = await dao.createUser({
+      username: username.trim(), password, firstName, lastName, email,
+      ...(admin ? { role } : { demoAccount: true }),
+    });
     res.status(201).json(publicUser(user));
   });
 
@@ -86,7 +89,7 @@ export default function UserRoutes(app: Express) {
   });
 
   router.post("/signup", async (req, res, next) => {
-    const { username, password } = req.body ?? {};
+    const { username, password, firstName, lastName } = req.body ?? {};
     if (typeof username !== "string" || !username.trim() || typeof password !== "string" || !password) {
       return res.status(400).json({ message: "Username and password are required" });
     }
@@ -94,7 +97,8 @@ export default function UserRoutes(app: Express) {
     if (await dao.findUserByUsername(name)) {
       return res.status(400).json({ message: "Username already in use" });
     }
-    startSession(req, res, next, await dao.createUser({ username: name, password }), 201);
+    const user = await dao.createUser({ username: name, password, firstName, lastName, demoAccount: true });
+    startSession(req, res, next, user, 201);
   });
 
   router.post("/signout", (req, res, next) => {
@@ -112,14 +116,16 @@ export default function UserRoutes(app: Express) {
 
   router.put("/:userId", async (req, res) => {
     const { userId } = req.params;
-    if (!req.session.userId) return res.status(401).json({ message: "Sign in to update your profile" });
     const admin = await isAdmin(req);
-    if (req.session.userId !== userId && !admin) {
-      return res.status(403).json({ message: "You can only update your own profile" });
-    }
+    const canEditProfile = req.session.userId === userId || admin;
+    const demoOnly = !canEditProfile && (await dao.findUserById(userId))?.demoAccount;
+    if (!canEditProfile && !demoOnly) return res.sendStatus(403);
 
     const updates: UserUpdates = {};
-    for (const field of ["username", "password", "firstName", "lastName", "email", "dob"] as const) {
+    const editableFields = canEditProfile
+      ? ["username", "password", "firstName", "lastName", "email", "dob"] as const
+      : ["firstName", "lastName"] as const;
+    for (const field of editableFields) {
       const value = req.body?.[field];
       if (value === undefined) continue;
       if (typeof value !== "string") return res.status(400).json({ message: `Invalid ${field}` });
@@ -142,9 +148,10 @@ export default function UserRoutes(app: Express) {
     const user = await dao.updateUser(userId, {
       ...fields,
       ...(dob === undefined ? {} : { dob: dob ? new Date(dob) : null }),
-    });
+      ...(fields.role && fields.role !== "USER" ? { demoAccount: false } : {}),
+    }, !canEditProfile);
     if (!user) return res.status(404).json({ message: "User not found" });
-    res.json(publicUser(user));
+    res.json(canEditProfile ? publicUser(user) : directoryUser(user));
   });
 
   router.get("/:userId", async (req, res) => {
@@ -157,10 +164,10 @@ export default function UserRoutes(app: Express) {
 
   router.delete("/:userId", async (req, res, next) => {
     const deletingSelf = req.session.userId === req.params.userId;
-    if (!deletingSelf && !await isAdmin(req)) return res.sendStatus(403);
-    const user = await dao.deleteUser(req.params.userId);
-    if (!user) return res.sendStatus(404);
-    if (!deletingSelf) return res.sendStatus(204);
+    const canDeleteProfile = deletingSelf || await isAdmin(req);
+    const user = await dao.deleteUser(req.params.userId, !canDeleteProfile);
+    if (!user) return res.sendStatus(canDeleteProfile ? 404 : 403);
+    if (!deletingSelf) return canDeleteProfile ? res.sendStatus(204) : res.json(directoryUser(user));
     req.session.destroy((error) => {
       if (error) return next(error);
       res.clearCookie("kambaz.sid", cookie).sendStatus(204);
