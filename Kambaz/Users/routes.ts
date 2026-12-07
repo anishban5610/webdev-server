@@ -95,7 +95,8 @@ export default function UserRoutes(app: Express) {
   });
 
   router.post("/signup", async (req, res, next) => {
-    const { username, password, firstName, lastName } = req.body ?? {};
+    const { username, password, firstName, lastName, role = "STUDENT" } = req.body ?? {};
+    if (role !== "STUDENT" && role !== "FACULTY") return res.status(400).json({ message: "Invalid role" });
     if (typeof username !== "string" || !username.trim() || typeof password !== "string" || !password) {
       return res.status(400).json({ message: "Username and password are required" });
     }
@@ -103,7 +104,7 @@ export default function UserRoutes(app: Express) {
     if (await dao.findUserByUsername(name)) {
       return res.status(400).json({ message: "Username already in use" });
     }
-    const user = await dao.createUser({ username: name, password, firstName, lastName, demoAccount: true });
+    const user = await dao.createUser({ username: name, password, firstName, lastName, role });
     startSession(req, res, next, user, 201);
   });
 

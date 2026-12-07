@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import CoursesDao from "./dao";
 import EnrollmentsDao from "../Enrollments/dao";
 import UsersDao from "../Users/dao";
+import { canEditCourse, signedInUser } from "./access";
 
 export default function CourseRoutes(app: Express) {
   const dao = CoursesDao();
@@ -11,14 +12,17 @@ export default function CourseRoutes(app: Express) {
   const findCoursesForEnrolledUser = async (req: Request<{ userId: string }>, res: Response) => {
     const userId = req.params.userId === "current" ? req.session.userId : req.params.userId;
     if (!userId) return res.sendStatus(401);
-    res.json(await enrollmentsDao.findCoursesForUser(userId));
+    const user = await usersDao.findUserById(userId);
+    res.json(user?.role === "FACULTY" ? await dao.findOwnedCourses(userId) : await enrollmentsDao.findCoursesForUser(userId));
   };
 
   const createCourse = async (req: Request, res: Response, userId?: string) => {
     if (typeof req.body?.name !== "string" || !req.body.name.trim()) {
       return res.status(400).json({ message: "Course name is required" });
     }
-    const course = await dao.createCourse(req.body);
+    const user = await signedInUser(req);
+    if (user?.role !== "FACULTY") return res.sendStatus(403);
+    const course = await dao.createCourse({ ...req.body, creator: user._id });
     try {
       if (userId) await enrollmentsDao.enrollUserInCourse(userId, course._id);
     } catch (error) {
@@ -29,6 +33,7 @@ export default function CourseRoutes(app: Express) {
   };
 
   const deleteCourse = async (req: Request<{ courseId: string }>, res: Response) => {
+    if (!await canEditCourse(req, req.params.courseId)) return res.sendStatus(403);
     res.sendStatus(await dao.deleteCourse(req.params.courseId) ? 200 : 404);
   };
 
@@ -36,6 +41,7 @@ export default function CourseRoutes(app: Express) {
     if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
       return res.status(400).json({ message: "Expected a course object" });
     }
+    if (!await canEditCourse(req, req.params.courseId)) return res.sendStatus(403);
     const course = await dao.updateCourse(req.params.courseId, req.body);
     if (!course) return res.sendStatus(404);
     res.json(course);
@@ -67,6 +73,7 @@ export default function CourseRoutes(app: Express) {
         if (!user) return res.sendStatus(404);
         if (!user.demoAccount || user.role !== "USER") return res.sendStatus(403);
       }
+      if (target === current && (await signedInUser(req))?.role === "FACULTY") return res.sendStatus(403);
       if (!(await dao.courseExists(courseId))) return res.sendStatus(404);
       await change(target, courseId);
       if (target === current) return res.sendStatus(204);

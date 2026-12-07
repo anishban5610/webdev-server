@@ -2,6 +2,7 @@ import { Schema } from "mongoose";
 
 const schema = new Schema({
   _id: String,
+  creator: { type: String, index: true },
   name: { type: String, required: true, trim: true },
   term: { type: String, default: "" },
   number: { type: String, default: "" },
